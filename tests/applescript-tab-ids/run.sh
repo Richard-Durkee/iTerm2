@@ -49,7 +49,7 @@ end repeat
 
 check "windows" '[0-9]+' "$(echo 'count of windows' | osa)"
 
-check "example closes A and C" '.*B.* .*D.* ' "$(osa <<A
+check "example closes A and C" 'B[^A-Z]* D[^A-Z]* ' "$(osa <<A
 $FOUR
 select tab 3 of w
 set t to current tab of w
