@@ -1,0 +1,110 @@
+name: AppleScript tab references
+
+on:
+  push:
+    branches: [applescript-tab-ids-ci]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: 92f5f026982236c7ab5f70de9f7df81f35c4b349
+  DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+
+jobs:
+  build:
+    name: Build (${{ matrix.variant }})
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fix, upstream]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Use the upstream sources
+        if: matrix.variant == 'upstream'
+        run: |
+          git fetch --depth 1 origin "$UPSTREAM"
+          git checkout "$UPSTREAM" -- sources iTerm2.sdef
+          git status --short
+      - run: xcodebuild -version | tee /dev/stderr | diff - last-xcode-version
+      - name: make Development
+        run: |
+          set -o pipefail
+          make Development BUILD_DIR="$PWD/build" > build.log 2>&1 || { grep -nE 'error:|warning: .*Scripting|FAILED' build.log | head -40; tail -40 build.log; exit 1; }
+          grep -nE 'PTYTab\+Scripting.*warning' build.log || echo "no warnings in PTYTab+Scripting.m"
+          tar -C build/Development -czf iTerm2-app.tgz iTerm2.app
+          ls -lh iTerm2-app.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.variant }}
+          path: iTerm2-app.tgz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log-${{ matrix.variant }}
+          path: build.log
+
+  test:
+    name: Test (${{ matrix.variant }}${{ matrix.flags }})
+    runs-on: xcode-27
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {variant: fix, flags: ''}
+          - {variant: fix, flags: ' -nullability'}
+          - {variant: upstream, flags: ''}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Use the upstream sources
+        if: matrix.variant == 'upstream'
+        run: |
+          git fetch --depth 1 origin "$UPSTREAM"
+          git checkout "$UPSTREAM" -- sources iTerm2.sdef
+      - name: Run AppleScriptDictionaryAccessTests
+        env:
+          RUN_TESTS_STALL_SECONDS: 1800
+        run: |
+          set -o pipefail
+          rc=0
+          tools/run_tests.expect ${{ matrix.flags }} ModernTests/AppleScriptDictionaryAccessTests > test.log 2>&1 || rc=$?
+          grep -nE 'Test Case|error:|Executed|Verdict|TEST (SUCCEEDED|FAILED|BUILD)' test.log | tail -60
+          tail -20 test.log
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-log-${{ matrix.variant }}${{ matrix.flags != '' && '-nullability' || '' }}
+          path: test.log
+
+  app:
+    name: Real app (${{ matrix.variant }})
+    needs: build
+    if: always()
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fix, upstream]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ matrix.variant }}
+      - run: tar -xzf iTerm2-app.tgz
+      - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
+      - run: tests/applescript-tab-ids/run.sh "$PWD/iTerm2.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-results-${{ matrix.variant }}
+          path: results

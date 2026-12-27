@@ -1,0 +1,210 @@
+#!/bin/bash
+# Drives a built iTerm2 with AppleScript and prints PASS or FAIL per check.
+# For a throwaway CI machine only: it edits the TCC database.
+[ "$CI" = true ] || { echo "CI only"; exit 2; }
+APP=$1
+OUT=$PWD/results
+mkdir -p "$OUT"
+
+for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+  for client in /bin/bash /usr/bin/osascript /opt/hca/hosted-compute-agent; do
+    for target in com.googlecode.iterm2 com.apple.systemevents; do
+      sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags) VALUES ('kTCCServiceAppleEvents','$client',1,2,3,1,0,'$target',0);" || echo "TCC insert failed: $client"
+    done
+  done
+done
+
+"$APP/Contents/MacOS/iTerm2" -suite tabids > "$OUT/app.log" 2>&1 &
+PID=$!
+sleep 20
+shot() { screencapture -x "$OUT/$1.png"; }
+shot launch
+
+# Runs AppleScript from stdin inside a tell block, with a hard time limit.
+osa() {
+  { echo 'with timeout of 25 seconds'; echo "tell application \"$APP\""; cat; echo 'end tell'; echo 'end timeout'; } > "$OUT/cur.applescript"
+  perl -e 'alarm 40; exec @ARGV' osascript "$OUT/cur.applescript" 2>&1
+}
+check() { # name, expected regex, actual
+  if [[ "$3" =~ ^($2)$ ]]; then echo "PASS  $1: $3"; else echo "FAIL  $1: got [$3] want [$2]"; fi | tee -a "$OUT/summary.txt"
+}
+note() { echo "NOTE  $1: $2" | tee -a "$OUT/summary.txt"; }
+
+# Opens a window with tabs A, B, C, D; each session is named after its letter.
+FOUR='
+set w to (create window with default profile)
+set name of current session of current tab of w to "A"
+repeat with n in {"B", "C", "D"}
+  tell w to create tab with default profile
+  set name of current session of current tab of w to (contents of n)
+end repeat
+delay 1
+'
+LEFT='
+set out to ""
+repeat with i from 1 to count of tabs of w
+  set out to out & (name of current session of tab i of w) & " "
+end repeat
+'
+
+check "windows" '[0-9]+' "$(echo 'count of windows' | osa)"
+
+check "example closes A and C" '.*B.* .*D.* ' "$(osa <<A
+$FOUR
+select tab 3 of w
+set t to current tab of w
+close tab 1 of w
+delay 1
+close t
+delay 1
+$LEFT
+return out
+A
+)"
+
+check "saved session survives an earlier close" 'same' "$(osa <<A
+$FOUR
+select tab 3 of w
+set s to current session of current tab of w
+set u to unique ID of s
+close tab 1 of w
+delay 1
+if unique ID of s is u then return "same"
+return "different"
+A
+)"
+
+check "tab id round trip" 'true' "$(osa <<A
+$FOUR
+set i to id of tab 2 of w
+set u to unique ID of current session of tab 2 of w
+return (unique ID of current session of tab id i of w) is u
+A
+)"
+
+check "closed tab is an error" 'error -[0-9]+' "$(osa <<A
+$FOUR
+select tab 3 of w
+set t to current tab of w
+close t
+delay 1
+try
+  return "found " & (unique ID of current session of t)
+on error number n
+  return "error " & n
+end try
+A
+)"
+
+check "position, whose, repeat, create, split" '4 1 4 5 2' "$(osa <<A
+$FOUR
+set a to count of tabs of w
+set b to count of (sessions of tab 2 of w whose name contains "B")
+set c to 0
+repeat with t in tabs of w
+  set c to c + (count of sessions of t)
+end repeat
+tell w to set nt to (create tab with default profile)
+set d to count of tabs of w
+tell current session of nt to split vertically with default profile
+delay 1
+return "" & a & " " & b & " " & c & " " & d & " " & (count of sessions of nt)
+A
+)"
+shot basics
+
+menu() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to $1" 2>&1; }
+menu 'set frontmost to true'
+for m in Shell Edit Window; do note "menu $m" "$(menu "get name of menu items of menu 1 of menu bar item \"$m\" of menu bar 1")"; done
+
+# Undo closing a tab.
+check "undo close keeps other references" 'same' "$(osa <<A
+$FOUR
+activate
+select tab 3 of w
+set t to current tab of w
+set u to unique ID of current session of t
+close tab 1 of w
+delay 1
+tell application "System Events" to key code 6 using command down
+delay 3
+set n to count of tabs of w
+if (unique ID of current session of t) is u and n is 4 then return "same"
+return "tabs " & n
+A
+)"
+shot undo
+
+# Move a tab to a new window through the menu.
+R=$(osa <<A
+$FOUR
+activate
+select tab 3 of w
+set t to current tab of w
+set u to unique ID of current session of t
+set wid to id of w
+return (wid as text) & "," & u
+A
+)
+note "move setup" "$R"
+note "move menu" "$(menu 'click (first menu item of menu 1 of menu bar item "Window" of menu bar 1 whose name contains "Move Tab to New Window")')"
+sleep 3
+note "windows after move" "$(osa <<'A'
+set out to ""
+repeat with w in windows
+  set out to out & (id of w) & ":" & (count of tabs of w) & " "
+end repeat
+return out
+A
+)"
+shot move
+
+# Hotkey window.
+check "hotkey window tab reference" 'same' "$(osa <<'A'
+set p to name of current session of current window
+set prof to profile name of current session of current window
+set w to (create hotkey window with profile prof)
+delay 2
+tell w to create tab with default profile
+tell w to create tab with default profile
+select tab 2 of w
+set t to current tab of w
+set u to unique ID of current session of t
+close tab 1 of w
+delay 1
+if unique ID of current session of t is u then return "same"
+return "different"
+A
+)"
+shot hotkey
+
+# tmux integration.
+osa <<A
+set w to (create window with default profile)
+tell current session of w to write text "$(command -v tmux) -L tabids -CC new -s tabids"
+A
+sleep 6
+for i in 1 2 3; do tmux -L tabids new-window -t tabids; sleep 2; done
+shot tmux
+check "tmux tab reference" 'same' "$(osa <<'A'
+set w to missing value
+repeat with x in windows
+  if (count of tabs of x) is 4 and (tty of current session of tab 1 of x) is missing value then set w to contents of x
+end repeat
+if w is missing value then set w to current window
+if (count of tabs of w) < 3 then return "no tmux tabs: " & (count of tabs of w)
+select tab 3 of w
+set t to current tab of w
+set u to unique ID of current session of t
+close tab 1 of w
+delay 3
+if unique ID of current session of t is u then return "same"
+return "different"
+A
+)"
+note "tmux windows left" "$(tmux -L tabids list-windows -t tabids 2>&1 | wc -l)"
+
+kill -0 $PID && note "app" "still running" || note "app" "EXITED"
+cat "$OUT/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+kill $PID
+! grep -q '^FAIL' "$OUT/summary.txt"
