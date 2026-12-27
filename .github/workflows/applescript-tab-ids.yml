@@ -13,7 +13,7 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.variant }})
+    name: Build and drive the app (${{ matrix.variant }})
     runs-on: xcode-27
     timeout-minutes: 120
     strategy:
@@ -43,6 +43,18 @@ jobs:
           name: app-${{ matrix.variant }}
           path: iTerm2-app.tgz
           retention-days: 7
+      - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
+      - name: Drive the app with AppleScript
+        # The upstream sources are expected to fail some checks.
+        continue-on-error: ${{ matrix.variant == 'upstream' }}
+        timeout-minutes: 25
+        run: tests/applescript-tab-ids/run.sh "$PWD/build/Development/iTerm2.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-results-${{ matrix.variant }}
+          path: results
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -82,26 +94,3 @@ jobs:
         with:
           name: test-log-${{ matrix.variant }}${{ matrix.flags != '' && '-nullability' || '' }}
           path: test.log
-
-  app:
-    name: Real app (${{ matrix.variant }})
-    needs: build
-    runs-on: xcode-27
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [fix, upstream]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: app-${{ matrix.variant }}
-      - run: tar -xzf iTerm2-app.tgz
-      - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
-      - run: tests/applescript-tab-ids/run.sh "$PWD/iTerm2.app"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: app-results-${{ matrix.variant }}
-          path: results
