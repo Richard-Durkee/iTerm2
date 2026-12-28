@@ -14,6 +14,15 @@ for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/App
   done
 done
 
+# Settings for the test suite name: a profile with a hotkey (F19), and tmux windows as tabs.
+DP="$HOME/Library/Application Support/tabids/DynamicProfiles"
+mkdir -p "$DP"
+cat > "$DP/hotkey.json" <<'J'
+{"Profiles": [{"Name": "HK", "Guid": "tabids-hotkey", "Has Hotkey": true, "HotKey Key Code": 80,
+  "HotKey Characters": "\uf716", "HotKey Characters Ignoring Modifiers": "\uf716", "HotKey Modifier Flags": 0}]}
+J
+defaults write tabids OpenTmuxWindowsIn -int 1
+
 "$APP/Contents/MacOS/iTerm2" -suite tabids > "$OUT/app.log" 2>&1 &
 PID=$!
 sleep 20
@@ -36,7 +45,7 @@ set w to (create window with default profile)
 set name of current session of current tab of w to "A"
 repeat with n in {"B", "C", "D"}
   tell w to create tab with default profile
-  set name of current session of current tab of w to (contents of n)
+  set name of current session of current tab of w to (n as text)
 end repeat
 delay 1
 '
@@ -151,7 +160,7 @@ activate
 select tab 3 of w
 set t to current tab of w
 set u to unique ID of current session of t
-$SE to click (first menu item of menu 1 of menu item "Tab" of menu 1 of menu bar item "Window" of menu bar 1 whose name contains "New Window")
+$SE to click menu item "Move Tab to New Window" of menu 1 of menu item "Move Tab" of menu 1 of menu item "Tab" of menu 1 of menu bar item "Window" of menu bar 1
 delay 3
 try
   set r to "old: found " & ((unique ID of current session of t) is u)
@@ -171,9 +180,7 @@ shot move
 
 # Hotkey window.
 check "hotkey window tab reference" 'same' "$(osa <<'A'
-set p to name of current session of current window
-set prof to profile name of current session of current window
-set w to (create hotkey window with profile prof)
+set w to (create hotkey window with profile "HK")
 delay 2
 tell w to create tab with default profile
 tell w to create tab with default profile
@@ -188,27 +195,40 @@ A
 )"
 shot hotkey
 
-# tmux integration.
+# tmux integration. The tmux tabs are in the window that was not there before.
+BEFORE=$(echo 'id of every window' | osa)
 osa <<A
 set w to (create window with default profile)
 tell current session of w to write text "$(command -v tmux) -L tabids -CC new -s tabids"
+return id of w
 A
 sleep 6
 for i in 1 2 3; do tmux -L tabids new-window -t tabids; sleep 2; done
 shot tmux
-check "tmux tab reference" 'same' "$(osa <<'A'
-set w to missing value
-repeat with x in windows
-  if (count of tabs of x) is 4 and (tty of current session of tab 1 of x) is missing value then set w to contents of x
+note "windows before tmux" "$BEFORE"
+note "windows with tmux" "$(osa <<'A'
+set out to ""
+repeat with i in (id of every window)
+  set out to out & i & ":" & (count of tabs of window id i) & " "
 end repeat
-if w is missing value then set w to current window
-if (count of tabs of w) < 3 then return "no tmux tabs: " & (count of tabs of w)
+return out
+A
+)"
+check "tmux tab reference" 'same, left: 3' "$(osa <<A
+set old to {$BEFORE}
+set found to missing value
+repeat with i in (id of every window)
+  set j to i as integer
+  if old does not contain j and (count of tabs of window id j) is 4 then set found to j
+end repeat
+if found is missing value then return "no tmux window with 4 tabs"
+set w to window id found
 select tab 3 of w
 set t to current tab of w
 set u to unique ID of current session of t
 close tab 1 of w
 delay 3
-if unique ID of current session of t is u then return "same"
+if unique ID of current session of t is u then return "same, left: " & (count of tabs of w)
 return "different"
 A
 )"
