@@ -1,0 +1,38 @@
+name: AppleScript tab references in the app
+
+on:
+  push:
+    branches: [applescript-tab-ids-ci]
+    paths:
+      - .github/workflows/applescript-tab-ids-app.yml
+      - tests/applescript-tab-ids/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  app:
+    name: Real app (${{ matrix.variant }})
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {variant: fix, run: 52170515477}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ matrix.variant }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - run: tar -xzf iTerm2-app.tgz
+      - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
+      - run: tests/applescript-tab-ids/run.sh "$PWD/iTerm2.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-results-${{ matrix.variant }}
+          path: results

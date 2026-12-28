@@ -3,6 +3,7 @@ name: AppleScript tab references
 on:
   push:
     branches: [applescript-tab-ids-ci]
+    paths: [.github/workflows/applescript-tab-ids.yml]
 
 permissions:
   contents: read
@@ -13,13 +14,13 @@ env:
 
 jobs:
   build:
-    name: Build and drive the app (${{ matrix.variant }})
+    name: Build (${{ matrix.variant }})
     runs-on: xcode-27
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        variant: [fix, upstream]
+        variant: [upstream]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,18 +44,6 @@ jobs:
           name: app-${{ matrix.variant }}
           path: iTerm2-app.tgz
           retention-days: 7
-      - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
-      - name: Drive the app with AppleScript
-        # The upstream sources are expected to fail some checks.
-        continue-on-error: ${{ matrix.variant == 'upstream' }}
-        timeout-minutes: 25
-        run: tests/applescript-tab-ids/run.sh "$PWD/build/Development/iTerm2.app"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: app-results-${{ matrix.variant }}
-          path: results
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

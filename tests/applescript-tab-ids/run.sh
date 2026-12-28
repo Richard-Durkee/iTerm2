@@ -25,10 +25,10 @@ osa() {
   { echo 'with timeout of 25 seconds'; echo "tell application \"$APP\""; cat; echo 'end tell'; echo 'end timeout'; } > "$OUT/cur.applescript"
   perl -e 'alarm 40; exec @ARGV' osascript "$OUT/cur.applescript" 2>&1
 }
+note() { echo "NOTE  $1: $2" | tee -a "$OUT/summary.txt"; }
 check() { # name, expected regex, actual
   if [[ "$3" =~ ^($2)$ ]]; then echo "PASS  $1: $3"; else echo "FAIL  $1: got [$3] want [$2]"; fi | tee -a "$OUT/summary.txt"
 }
-note() { echo "NOTE  $1: $2" | tee -a "$OUT/summary.txt"; }
 
 # Opens a window with tabs A, B, C, D; each session is named after its letter.
 FOUR='
@@ -46,6 +46,18 @@ repeat with i from 1 to count of tabs of w
   set out to out & (name of current session of tab i of w) & " "
 end repeat
 '
+
+# The first event can bring up macOS's permission prompt. Allow is its default button.
+echo 'count of windows' | osa > "$OUT/prime.txt" &
+sleep 6
+shot prompt
+if [ ! -s "$OUT/prime.txt" ]; then
+  osascript -e 'tell application "System Events" to key code 36'
+  sleep 3
+  shot prompt-answered
+fi
+wait %2 2>/dev/null
+note "first event" "$(cat "$OUT/prime.txt")"
 
 check "windows" '[0-9]+' "$(echo 'count of windows' | osa)"
 
@@ -113,12 +125,10 @@ A
 )"
 shot basics
 
-menu() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $PID) to $1" 2>&1; }
-menu 'set frontmost to true'
-for m in Shell Edit Window; do note "menu $m" "$(menu "get name of menu items of menu 1 of menu bar item \"$m\" of menu bar 1")"; done
+SE="tell application \"System Events\" to tell (first process whose unix id is $PID)"
+note "menu Window > Tab" "$(osascript -e "$SE to get name of menu items of menu 1 of menu item \"Tab\" of menu 1 of menu bar item \"Window\" of menu bar 1" 2>&1)"
 
-# Undo closing a tab.
-check "undo close keeps other references" 'same' "$(osa <<A
+check "undo close keeps other references" 'same 4' "$(osa <<A
 $FOUR
 activate
 select tab 3 of w
@@ -126,35 +136,35 @@ set t to current tab of w
 set u to unique ID of current session of t
 close tab 1 of w
 delay 1
-tell application "System Events" to key code 6 using command down
+$SE to click menu item "Undo Close" of menu 1 of menu bar item "Shell" of menu bar 1
 delay 3
-set n to count of tabs of w
-if (unique ID of current session of t) is u and n is 4 then return "same"
-return "tabs " & n
+if (unique ID of current session of t) is u then return "same " & (count of tabs of w)
+return "different"
 A
 )"
 shot undo
 
-# Move a tab to a new window through the menu.
-R=$(osa <<A
+# A tab that moves to another window: old references fail, a new one works.
+check "move to a new window" 'old: error -[0-9]+, new: same, left: 3' "$(osa <<A
 $FOUR
 activate
 select tab 3 of w
 set t to current tab of w
 set u to unique ID of current session of t
-set wid to id of w
-return (wid as text) & "," & u
-A
-)
-note "move setup" "$R"
-note "move menu" "$(menu 'click (first menu item of menu 1 of menu bar item "Window" of menu bar 1 whose name contains "Move Tab to New Window")')"
-sleep 3
-note "windows after move" "$(osa <<'A'
-set out to ""
-repeat with w in windows
-  set out to out & (id of w) & ":" & (count of tabs of w) & " "
-end repeat
-return out
+$SE to click (first menu item of menu 1 of menu item "Tab" of menu 1 of menu bar item "Window" of menu bar 1 whose name contains "New Window")
+delay 3
+try
+  set r to "old: found " & ((unique ID of current session of t) is u)
+on error number n
+  set r to "old: error " & n
+end try
+set nt to current tab of current window
+if (unique ID of current session of nt) is u then
+  set r to r & ", new: same"
+else
+  set r to r & ", new: different"
+end if
+return r & ", left: " & (count of tabs of w)
 A
 )"
 shot move
