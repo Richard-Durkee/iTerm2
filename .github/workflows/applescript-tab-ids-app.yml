@@ -13,26 +13,32 @@ permissions:
 
 jobs:
   app:
-    name: Real app (${{ matrix.variant }})
+    name: Real app (fix and nightly)
     runs-on: macos-26
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {variant: fix, run: 52170515477}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: app-${{ matrix.variant }}
-          run-id: ${{ matrix.run }}
+          name: app-fix
+          run-id: 52170515477
           github-token: ${{ github.token }}
-      - run: tar -xzf iTerm2-app.tgz
+      - name: Unpack the fix and get the nightly from the same day
+        run: |
+          mkdir fix nightly
+          tar -xzf iTerm2-app.tgz -C fix
+          curl -fsSLo nightly.zip https://iterm2.com/downloads/nightly/iTerm2-3_7_20261227-nightly.zip
+          ditto -xk nightly.zip nightly
+          ls -d fix/*.app nightly/*.app
+          codesign --verify --deep nightly/*.app && echo "nightly signature ok"
       - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
-      - run: tests/applescript-tab-ids/run.sh "$PWD/iTerm2.app"
+      - name: Nightly without the fix (some checks should fail)
+        continue-on-error: true
+        run: tests/applescript-tab-ids/run.sh "$(ls -d "$PWD"/nightly/*.app)" nightly
+      - name: Build with the fix
+        run: tests/applescript-tab-ids/run.sh "$PWD/fix/iTerm2.app" tabfix
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: app-results-${{ matrix.variant }}
+          name: app-results
           path: results

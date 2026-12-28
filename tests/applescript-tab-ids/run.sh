@@ -3,7 +3,8 @@
 # For a throwaway CI machine only: it edits the TCC database.
 [ "$CI" = true ] || { echo "CI only"; exit 2; }
 APP=$1
-OUT=$PWD/results
+SUITE=$2
+OUT=$PWD/results/$SUITE
 mkdir -p "$OUT"
 
 for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
@@ -15,15 +16,15 @@ for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/App
 done
 
 # Settings for the test suite name: a profile with a hotkey (F19), and tmux windows as tabs.
-DP="$HOME/Library/Application Support/tabids/DynamicProfiles"
+DP="$HOME/Library/Application Support/$SUITE/DynamicProfiles"
 mkdir -p "$DP"
 cat > "$DP/hotkey.json" <<'J'
 {"Profiles": [{"Name": "HK", "Guid": "tabids-hotkey", "Has Hotkey": true, "HotKey Key Code": 80,
   "HotKey Characters": "\uf716", "HotKey Characters Ignoring Modifiers": "\uf716", "HotKey Modifier Flags": 0}]}
 J
-defaults write tabids OpenTmuxWindowsIn -int 1
+defaults write "$SUITE" OpenTmuxWindowsIn -int 1
 
-"$APP/Contents/MacOS/iTerm2" -suite tabids > "$OUT/app.log" 2>&1 &
+"$APP/Contents/MacOS/iTerm2" -suite "$SUITE" > "$OUT/app.log" 2>&1 &
 PID=$!
 sleep 20
 shot() { screencapture -x "$OUT/$1.png"; }
@@ -49,13 +50,6 @@ repeat with n in {"B", "C", "D"}
 end repeat
 delay 1
 '
-LEFT='
-set out to ""
-repeat with i from 1 to count of tabs of w
-  set out to out & (name of current session of tab i of w) & " "
-end repeat
-'
-
 # The first event can bring up macOS's permission prompt. Allow is its default button.
 echo 'count of windows' | osa > "$OUT/prime.txt" &
 sleep 6
@@ -70,15 +64,25 @@ note "first event" "$(cat "$OUT/prime.txt")"
 
 check "windows" '[0-9]+' "$(echo 'count of windows' | osa)"
 
-check "example closes A and C" 'B[^A-Z]* D[^A-Z]* ' "$(osa <<A
+check "example closes A and C" 'B D ' "$(osa <<A
 $FOUR
+set ids to {}
+repeat with i from 1 to 4
+  set end of ids to unique ID of current session of tab i of w
+end repeat
 select tab 3 of w
 set t to current tab of w
 close tab 1 of w
 delay 1
 close t
 delay 1
-$LEFT
+set out to ""
+repeat with i from 1 to count of tabs of w
+  set u to unique ID of current session of tab i of w
+  repeat with k from 1 to 4
+    if item k of ids is u then set out to out & (item k of {"A", "B", "C", "D"}) & " "
+  end repeat
+end repeat
 return out
 A
 )"
@@ -199,17 +203,19 @@ shot hotkey
 BEFORE=$(echo 'id of every window' | osa)
 osa <<A
 set w to (create window with default profile)
-tell current session of w to write text "$(command -v tmux) -L tabids -CC new -s tabids"
+tell current session of w to write text "$(command -v tmux) -L $SUITE -CC new -s $SUITE"
 return id of w
 A
 sleep 6
-for i in 1 2 3; do tmux -L tabids new-window -t tabids; sleep 2; done
+for i in 1 2 3; do tmux -L $SUITE new-window -t $SUITE; sleep 2; done
 shot tmux
 note "windows before tmux" "$BEFORE"
 note "windows with tmux" "$(osa <<'A'
 set out to ""
-repeat with i in (id of every window)
-  set out to out & i & ":" & (count of tabs of window id i) & " "
+set allIds to id of every window
+repeat with i in allIds
+  set j to i as integer
+  set out to out & j & ":" & (count of tabs of window id j) & " "
 end repeat
 return out
 A
@@ -217,7 +223,8 @@ A
 check "tmux tab reference" 'same, left: 3' "$(osa <<A
 set old to {$BEFORE}
 set found to missing value
-repeat with i in (id of every window)
+set allIds to id of every window
+repeat with i in allIds
   set j to i as integer
   if old does not contain j and (count of tabs of window id j) is 4 then set found to j
 end repeat
@@ -232,9 +239,12 @@ if unique ID of current session of t is u then return "same, left: " & (count of
 return "different"
 A
 )"
-note "tmux windows left" "$(tmux -L tabids list-windows -t tabids 2>&1 | wc -l)"
+note "tmux windows left" "$(tmux -L $SUITE list-windows -t $SUITE 2>&1 | wc -l)"
 
 kill -0 $PID && note "app" "still running" || note "app" "EXITED"
-cat "$OUT/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+tmux -L $SUITE kill-server
+{ echo "### $SUITE"; cat "$OUT/summary.txt"; } >> "$GITHUB_STEP_SUMMARY"
 kill $PID
+sleep 3
+kill -9 $PID 2>/dev/null
 ! grep -q '^FAIL' "$OUT/summary.txt"
