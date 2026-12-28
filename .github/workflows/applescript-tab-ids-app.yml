@@ -29,12 +29,13 @@ jobs:
           tar -xzf iTerm2-app.tgz -C fix
           curl -fsSLo nightly.zip https://iterm2.com/downloads/nightly/iTerm2-3_7_20261227-nightly.zip
           ditto -xk nightly.zip nightly
-          ls -d fix/*.app nightly/*.app
           codesign --verify --deep nightly/*.app && echo "nightly signature ok"
+          # Outside Applications, a release build asks to move itself there.
+          mv nightly/*.app /Applications/iTerm.app
       - run: brew list tmux >/dev/null 2>&1 || brew install -q tmux
       - name: Nightly without the fix (some checks should fail)
         continue-on-error: true
-        run: tests/applescript-tab-ids/run.sh "$(ls -d "$PWD"/nightly/*.app)" nightly
+        run: tests/applescript-tab-ids/run.sh /Applications/iTerm.app nightly
       - name: Build with the fix
         run: tests/applescript-tab-ids/run.sh "$PWD/fix/iTerm2.app" tabfix
       - uses: actions/upload-artifact@v4

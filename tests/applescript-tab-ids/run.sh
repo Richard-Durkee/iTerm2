@@ -22,7 +22,10 @@ cat > "$DP/hotkey.json" <<'J'
 {"Profiles": [{"Name": "HK", "Guid": "tabids-hotkey", "Has Hotkey": true, "HotKey Key Code": 80,
   "HotKey Characters": "\uf716", "HotKey Characters Ignoring Modifiers": "\uf716", "HotKey Modifier Flags": 0}]}
 J
-defaults write "$SUITE" OpenTmuxWindowsIn -int 1
+# Release builds may not use the suite, so the normal locations get the same settings.
+mkdir -p "$HOME/Library/Application Support/iTerm2/DynamicProfiles"
+cp "$DP/hotkey.json" "$HOME/Library/Application Support/iTerm2/DynamicProfiles/"
+for domain in "$SUITE" com.googlecode.iterm2; do defaults write "$domain" OpenTmuxWindowsIn -int 1; done
 
 "$APP/Contents/MacOS/iTerm2" -suite "$SUITE" > "$OUT/app.log" 2>&1 &
 PID=$!
@@ -233,12 +236,14 @@ set w to window id found
 select tab 3 of w
 set t to current tab of w
 set u to unique ID of current session of t
-close tab 1 of w
+-- Closing a tmux tab from a script asks whether to kill or hide it, so tmux closes it here.
+do shell script "$(command -v tmux) -L $SUITE kill-window -t $SUITE:0"
 delay 3
 if unique ID of current session of t is u then return "same, left: " & (count of tabs of w)
 return "different"
 A
 )"
+shot tmux-after
 note "tmux windows left" "$(tmux -L $SUITE list-windows -t $SUITE 2>&1 | wc -l)"
 
 kill -0 $PID && note "app" "still running" || note "app" "EXITED"
